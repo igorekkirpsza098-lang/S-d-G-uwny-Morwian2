@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>System Sądowniczy Orwian</title>
+<style>
+body{margin:0;font-family:Arial, sans-serif;background:#0f2027;color:white;}
+.container{max-width:1200px;margin:auto;padding:20px;}
+.card{background:#1e2a38;padding:15px;border-radius:8px;margin-top:15px;}
+input,select,button,textarea{padding:8px;margin:4px;width:100%;border-radius:5px;border:none;}
+button{background:#00c6ff;font-weight:bold;cursor:pointer;}
+button:hover{background:#0072ff;}
+.hidden{display:none;}
+.role{color:#00ffcc;font-weight:bold;}
+.record{background:#15202b;padding:8px;margin-top:5px;border-radius:5px;}
+.small{font-size:12px;color:#aaa;}
+h1,h2{text-align:center;}
+nav button{margin-right:5px;}
+table{width:100%;border-collapse:collapse;margin-top:10px;}
+th,td{border:1px solid #30363d;padding:6px;text-align:left;}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>⚖ System Sądowniczy Miasta Orwian</h1>
+
+<!-- LOGIN -->
+<div id="authBox" class="card">
+<h2>Rejestracja / Logowanie</h2>
+<input id="username" placeholder="Login">
+<input id="password" type="password" placeholder="Hasło">
+<button onclick="generatePassword()">Wygeneruj hasło</button>
+<button onclick="register()">Rejestracja</button>
+<button onclick="login()">Logowanie</button>
+</div>
+
+<!-- DASHBOARD -->
+<div id="dashboardSection" class="hidden">
+<div class="card">
+Zalogowany: <span id="userName"></span> (<span id="userRole" class="role"></span>)
+<button onclick="logout()">Wyloguj</button>
+<button id="hardResetBtn" onclick="hardReset()">Hard Reset</button>
+</div>
+
+<nav>
+<button onclick="showSection('casesPanel')">Sprawy</button>
+<button id="rolesBtn" onclick="showSection('rolesPanel')">Role & Użytkownicy</button>
+<button onclick="showSection('announcementsPanel')">Ogłoszenia</button>
+</nav>
+
+<div id="casesPanel" class="card hidden"></div>
+<div id="rolesPanel" class="card hidden"></div>
+<div id="announcementsPanel" class="card hidden"></div>
+</div>
+</div>
+
+<script>
+// ================== INIT ==================
+let users=JSON.parse(localStorage.getItem("users"))||[];
+let roles=JSON.parse(localStorage.getItem("roles"))||[];
+let cases=JSON.parse(localStorage.getItem("cases"))||[];
+let announcements=JSON.parse(localStorage.getItem("announcements"))||[];
+let currentUser=null;
+
+const allPermissions=[
+"view_all_cases","add_case","manage_roles",
+"manage_users","view_logs","appeal_case",
+"change_password","reset_password","hard_reset"
+];
+
+function saveAll(){
+localStorage.setItem("users",JSON.stringify(users));
+localStorage.setItem("roles",JSON.stringify(roles));
+localStorage.setItem("cases",JSON.stringify(cases));
+localStorage.setItem("announcements",JSON.stringify(announcements));
+}
+
+function generatePassword(){
+document.getElementById("password").value=Math.random().toString(36).slice(-10)+"A1!";
+}
+
+async function hash(text){
+const msgUint8=new TextEncoder().encode(text);
+const hashBuffer=await crypto.subtle.digest("SHA-256",msgUint8);
+const hashArray=Array.from(new Uint8Array(hashBuffer));
+return hashArray.map(b=>b.toString(16).padStart(2,"0")).join("");
+}
+
+// ================== REJESTRACJA / LOGIN ==================
+async function register(){
+let u=username.value;
+let p=password.value;
+if(!u||!p)return alert("Brak danych");
+
+if(users.find(x=>x.username===u))return alert("Istnieje");
+
+let roleName;
+if(users.length===0){
+roles.push({name:"Sędzia Główny",perms:[...allPermissions]});
+roles.push({name:"Sędzia Okręgowy",perms:["add_case","view_all_cases","appeal_case"]});
+roles.push({name:"Obywatel",perms:["appeal_case","change_password"]});
+roleName="Sędzia Główny";
+}else roleName="Obywatel";
+
+users.push({
+username:u,
+password:await hash(p),
+role:roleName,
+suspended:false
+});
+saveAll();
+alert("Zarejestrowano jako "+roleName);
+}
+
+async function login(){
+let u=username.value;
+let p=password.value;
+let user=users.find(x=>x.username===u);
+if(!user)return alert("Brak konta");
+let hp=await hash(p);
+if(user.password!==hp)return alert("Błędne hasło");
+if(user.suspended)return alert("Konto zawieszone");
+
+currentUser=user;
+authBox.classList.add("hidden");
+dashboardSection.classList.remove("hidden");
+userName.innerText=user.username;
+userRole.innerText=user.role;
+
+// ukryj hard reset jeśli obywatel
+if(!hasPerm("hard_reset")) document.getElementById("hardResetBtn").classList.add("hidden");
+renderAll();
+}
+
+// ================== LOGOUT ==================
+function logout(){
+currentUser=null;
+authBox.classList.remove("hidden");
+dashboardSection.classList.add("hidden");
+}
+
+// ================== PERMISJE ==================
+function hasPerm(p){
+let r=roles.find(r=>r.name===currentUser.role);
+return r && r.perms.includes(p);
+}
+
+// ================== RENDER ==================
+function renderAll(){
+renderCases();
+renderRoles();
+renderAnnouncements();
+}
+
+function showSection(id){
+["casesPanel","rolesPanel","announcementsPanel"].forEach(s=>document.getElementById(s).classList.add("hidden"));
+document.getElementById(id).classList.remove("hidden");
+}
+
+// ================== SPRAWY ==================
+function renderCases(){
+casesPanel.classList.remove("hidden");
+casesPanel.innerHTML="<h2>Sprawy</h2>";
+if(hasPerm("add_case")){
+casesPanel.innerHTML+=`<input id='caseText' placeholder='Treść sprawy'><button onclick='addCase()'>Dodaj sprawę</button>`;
+}
+cases.forEach(c=>{
+if(!hasPerm("view_all_cases") && c.target!==currentUser.username)return;
+casesPanel.innerHTML+=`<div class='record'>#${c.id} | ${c.status}<br>${c.text}<br><span class='small'>Sędzia: ${c.court}</span>
+<button onclick='appeal(${c.id})'>Apeluj</button></div>`;
+});
+}
+
+function addCase(){
+let text=document.getElementById("caseText").value;
+let id=Date.now();
+cases.push({id,text,status:"W toku",court:"Sąd Okręgowy",target:currentUser.username});
+saveAll();
+renderCases();
+}
+
+function appeal(id){
+let c=cases.find(x=>x.id===id);
+c.status="Apelacja";
+saveAll();
+renderCases();
+}
+
+// ================== ROLE & UŻYTKOWNICY ==================
+function renderRoles(){
+if(!hasPerm("manage_roles") && !hasPerm("manage_users")) return;
+rolesPanel.classList.remove("hidden");
+rolesPanel.innerHTML="<h2>Role i Użytkownicy</h2>";
+
+roles.forEach(r=>{
+rolesPanel.innerHTML+=`<div class='record'><b>${r.name}</b><br>Permisje: ${r.perms.join(", ")} <button onclick="editRolePerms('${r.name}')">Edytuj</button></div>`;
+});
+
+// Dodawanie nowej roli
+if(hasPerm("manage_roles")){
+rolesPanel.innerHTML+="<h3>Dodaj rolę</h3><input id='newRoleName' placeholder='Nazwa roli'><textarea id='newRolePerms' placeholder='Permisje oddzielone przecinkiem'></textarea><button onclick='addRole()'>Dodaj rolę</button>";
+}
+
+// Dodawanie użytkowników
+if(hasPerm("manage_users")){
+rolesPanel.innerHTML+="<h3>Dodaj użytkownika</h3><input id='newUser' placeholder='Login'><input id='newPass' placeholder='Hasło'><select id='newUserRole'></select><button onclick='addUser()'>Dodaj</button>";
+let sel=document.getElementById("newUserRole");
+sel.innerHTML="";
+roles.forEach(r=>sel.innerHTML+=`<option>${r.name}</option>`);
+}
+
+// Lista użytkowników
+if(hasPerm("manage_users")){
+rolesPanel.innerHTML+="<h3>Lista użytkowników</h3>";
+users.forEach(u=>{
+rolesPanel.innerHTML+=`<div class='record'>${u.username} | ${u.role}
+<button onclick="deleteUser('${u.username}')">Usuń</button></div>`;
+});
+}
+}
+
+async function addUser(){
+let u=document.getElementById("newUser").value;
+let p=document.getElementById("newPass").value;
+let r=document.getElementById("newUserRole").value;
+if(!u||!p)return alert("Brak danych");
+users.push({username:u,password:await hash(p),role:r,suspended:false});
+saveAll();
+renderRoles();
+}
+
+function addRole(){
+let name=document.getElementById("newRoleName").value.trim();
+let perms=document.getElementById("newRolePerms").value.split(",").map(x=>x.trim()).filter(x=>x);
+if(!name || roles.find(r=>r.name===name)) return alert("Błąd nazwy");
+roles.push({name,perms});
+saveAll();
+renderRoles();
+}
+
+function editRolePerms(roleName){
+let r=roles.find(r=>r.name===roleName);
+let newPerms=prompt("Permisje (oddzielone przecinkiem):",r.perms.join(","));
+if(newPerms){
+r.perms=newPerms.split(",").map(x=>x.trim());
+saveAll();
+renderRoles();
+}
+}
+
+// Usuń użytkownika
+function deleteUser(username){
+users=users.filter(u=>u.username!==username);
+saveAll();
+renderRoles();
+}
+
+// ================== OGŁOSZENIA ==================
+function renderAnnouncements(){
+announcementsPanel.classList.remove("hidden");
+announcementsPanel.innerHTML="<h2>Ogłoszenia</h2>";
+announcements.forEach(a=>{announcementsPanel.innerHTML+=`<div class='record'>[${a.date}] ${a.author}: ${a.text}</div>`;});
+if(hasPerm("add_case")) announcementsPanel.innerHTML+="<textarea id='newAnn' placeholder='Treść'></textarea><button onclick='addAnnouncement()'>Dodaj</button>";
+}
+
+function addAnnouncement(){
+let text=document.getElementById("newAnn").value;
+announcements.push({id:Date.now(),text,date:new Date().toLocaleString(),author:currentUser.username});
+saveAll();
+renderAnnouncements();
+}
+
+// ================== HARD RESET ==================
+function hardReset(){
+if(!hasPerm("hard_reset")) return alert("Brak uprawnień!");
+if(!confirm("Czy na pewno chcesz usunąć WSZYSTKO?")) return;
+localStorage.clear();
+location.reload();
+}
+
+// ================== INIT ==================
+if(localStorage.currentUser){
+currentUser=users.find(u=>u.username===localStorage.currentUser);
+authBox.classList.add("hidden");
+dashboardSection.classList.remove("hidden");
+userName.innerText=currentUser.username;
+userRole.innerText=currentUser.role;
+if(!hasPerm("hard_reset")) document.getElementById("hardResetBtn").classList.add("hidden");
+renderAll();
+}
+</script>
+</body>
+</html>
